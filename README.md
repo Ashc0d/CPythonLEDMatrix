@@ -7,12 +7,16 @@ Waveshare-style 64x64 HUB75 panel through CircuitPython.
 
 The deploy script copies only these runtime files:
 
-- `code.py`
+- top-level project `*.py` files
+- top-level project `*.toml` files
 - `gif_frames\manifest.txt`
 - `gif_frames\animation.bmp`
+- `lib\adafruit_display_text\`
 
 It does not copy the source GIF, README, scripts, build metadata, or the old
 demo files.
+Root-level `.py` and `.toml` files that no longer exist locally are removed
+from the Pico during deploy, except `boot.py`.
 
 `animation.bmp` is generated as a 24-bit BMP for better color accuracy on the
 full-color RGB matrix. It is larger than an 8-bit BMP, but avoids heavy palette
@@ -39,3 +43,9 @@ Useful options:
 - `-Fit Stretch` stretches the GIF to 64x64.
 - `-MaxFrames 80` limits how many frames are generated into the spritesheet.
 - `-NoCopy` converts only, without writing to the Pico.
+
+The Pico reads its onboard CircuitPython RTC, applies the Asia/Kolkata offset
+(`UTC+05:30`), and renders `HH:MM` as white text on a black rectangle at the
+top-right of the matrix. The RTC must already be set to UTC for the displayed
+time to be accurate; the Pico W does not keep time across full power loss unless
+your firmware or another script sets it again.

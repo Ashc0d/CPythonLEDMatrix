@@ -15,9 +15,10 @@ $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectRoot = Resolve-Path (Join-Path $ScriptDir "..")
-$CodePath = Join-Path $ProjectRoot "code.py"
 $BuildDir = Join-Path $ProjectRoot "build\pico-gif"
 $FrameDir = Join-Path $BuildDir "gif_frames"
+$TextLibSource = "C:\Users\ashc0d\Downloads\RGB-Matrix-P3-64x64-Demo\RGB-Matrix-P3-64x64-Demo\Pico\CircuitPython\lib\adafruit_display_text"
+$RequestsLibSource = "C:\Users\ashc0d\Downloads\adafruit-circuitpython-bundle-10.x-mpy-20260526\adafruit-circuitpython-bundle-10.x-mpy-20260526\lib\adafruit_requests.mpy"
 
 if (-not $GifPath) {
     $gifSearchRoots = @(
@@ -60,6 +61,52 @@ function Write-UInt16LE {
 function Write-UInt32LE {
     param([System.IO.BinaryWriter]$Writer, [int]$Value)
     $Writer.Write([uint32]$Value)
+}
+
+function Get-ProjectRuntimeFiles {
+    $patterns = @("*.py", "*.toml")
+    $files = foreach ($pattern in $patterns) {
+        Get-ChildItem -Path $ProjectRoot -Filter $pattern -File
+    }
+    return $files | Sort-Object Name -Unique
+}
+
+function Sync-ProjectRuntimeFiles {
+    param(
+        [string]$TargetRoot
+    )
+
+    $sourceFiles = @(Get-ProjectRuntimeFiles)
+    $sourceNames = @{}
+    foreach ($file in $sourceFiles) {
+        $sourceNames[$file.Name.ToLowerInvariant()] = $true
+    }
+
+    $removed = New-Object System.Collections.Generic.List[string]
+    $targetFiles = @(
+        Get-ChildItem -Path $TargetRoot -Filter "*.py" -File -ErrorAction SilentlyContinue
+        Get-ChildItem -Path $TargetRoot -Filter "*.toml" -File -ErrorAction SilentlyContinue
+    )
+
+    foreach ($targetFile in $targetFiles) {
+        $lowerName = $targetFile.Name.ToLowerInvariant()
+        if ($lowerName -eq "boot.py") {
+            continue
+        }
+        if (-not $sourceNames.ContainsKey($lowerName)) {
+            Remove-Item -LiteralPath $targetFile.FullName -Force
+            $removed.Add($targetFile.Name) | Out-Null
+        }
+    }
+
+    foreach ($file in $sourceFiles) {
+        Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $TargetRoot $file.Name) -Force
+    }
+
+    return [pscustomobject]@{
+        Synced = @($sourceFiles | ForEach-Object { $_.Name })
+        Removed = @($removed)
+    }
 }
 
 function Get-GifDelays {
@@ -305,12 +352,21 @@ function Convert-GifToSheet {
     }
 }
 
-if (-not (Test-Path $CodePath)) {
-    throw "Missing Pico runtime file: $CodePath"
+if (-not (Test-Path (Join-Path $ProjectRoot "code.py"))) {
+    throw "Missing Pico runtime entrypoint: $(Join-Path $ProjectRoot "code.py")"
 }
 
+if (-not (Test-Path $TextLibSource)) {
+    throw "Missing Adafruit text library source: $TextLibSource"
+}
+
+if (-not (Test-Path $RequestsLibSource)) {
+    throw "Missing Adafruit requests library source: $RequestsLibSource"
+}
+
+New-Item -ItemType Directory -Path $BuildDir -Force | Out-Null
+
 if (-not $SkipConvert) {
-    New-Item -ItemType Directory -Path $BuildDir -Force | Out-Null
     $count = Convert-GifToSheet `
         -InputPath $GifPath `
         -OutputDir $FrameDir `
@@ -333,8 +389,15 @@ if (-not (Test-Path $Drive)) {
 $ResolvedDrive = (Resolve-Path $Drive).Path
 $DriveRoot = [System.IO.Path]::GetPathRoot($ResolvedDrive)
 $TargetFrameDir = Join-Path $DriveRoot "gif_frames"
+$TargetLibDir = Join-Path $DriveRoot "lib"
+$TargetTextLibDir = Join-Path $TargetLibDir "adafruit_display_text"
+$TargetRequestsLib = Join-Path $TargetLibDir "adafruit_requests.mpy"
+$StaleTextPath = Join-Path $DriveRoot "text.txt"
 
-Copy-Item -LiteralPath $CodePath -Destination (Join-Path $DriveRoot "code.py") -Force
+$syncResult = Sync-ProjectRuntimeFiles -TargetRoot $DriveRoot
+if (Test-Path $StaleTextPath) {
+    Remove-Item -LiteralPath $StaleTextPath -Force
+}
 
 if (Test-Path $TargetFrameDir) {
     Assert-SafeChildPath -Path $TargetFrameDir -Parent $DriveRoot
@@ -346,6 +409,31 @@ if (Test-Path $TargetFrameDir) {
 New-Item -ItemType Directory -Path $TargetFrameDir | Out-Null
 Copy-Item -Path (Join-Path $FrameDir "*") -Destination $TargetFrameDir -Force
 
+New-Item -ItemType Directory -Path $TargetLibDir -Force | Out-Null
+if (Test-Path $TargetTextLibDir) {
+    Assert-SafeChildPath -Path $TargetTextLibDir -Parent $TargetLibDir
+    if ((Split-Path -Leaf $TargetTextLibDir) -ne "adafruit_display_text") {
+        throw "Refusing to remove unexpected library folder: $TargetTextLibDir"
+    }
+    Remove-Item -LiteralPath $TargetTextLibDir -Recurse -Force
+}
+Copy-Item -LiteralPath $TextLibSource -Destination $TargetTextLibDir -Recurse -Force
+Copy-Item -LiteralPath $RequestsLibSource -Destination $TargetRequestsLib -Force
+
 Write-Host "Copied only required runtime files:"
-Write-Host "  $(Join-Path $DriveRoot "code.py")"
+Write-Host "  Synced project files:"
+foreach ($name in $syncResult.Synced) {
+    Write-Host "    $(Join-Path $DriveRoot $name)"
+}
+if ($syncResult.Removed.Count -gt 0) {
+    Write-Host "  Removed stale project files:"
+    foreach ($name in $syncResult.Removed) {
+        Write-Host "    $(Join-Path $DriveRoot $name)"
+    }
+}
+else {
+    Write-Host "  Removed stale project files: none"
+}
 Write-Host "  $TargetFrameDir"
+Write-Host "  $TargetTextLibDir"
+Write-Host "  $TargetRequestsLib"
