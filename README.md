@@ -8,15 +8,18 @@ Waveshare-style 64x64 HUB75 panel through CircuitPython.
 The deploy script copies only these runtime files:
 
 - top-level project `*.py` files
-- top-level project `*.toml` files
+- top-level project `*.toml` files, excluding `*.example.toml`
 - `gif_frames\manifest.txt`
 - `gif_frames\animation.bmp`
-- `lib\adafruit_display_text\`
+- everything in `libs\` to the Pico `lib\` folder
 
 It does not copy the source GIF, README, scripts, build metadata, or the old
 demo files.
 Root-level `.py` and `.toml` files that no longer exist locally are removed
 from the Pico during deploy, except `boot.py`.
+
+Keep real Wi-Fi credentials in an untracked local `settings.toml`. Use
+`settings.example.toml` as the public template.
 
 `animation.bmp` is generated as a 24-bit BMP for better color accuracy on the
 full-color RGB matrix. It is larger than an 8-bit BMP, but avoids heavy palette

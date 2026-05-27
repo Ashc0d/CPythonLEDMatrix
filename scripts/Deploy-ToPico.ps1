@@ -17,8 +17,7 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectRoot = Resolve-Path (Join-Path $ScriptDir "..")
 $BuildDir = Join-Path $ProjectRoot "build\pico-gif"
 $FrameDir = Join-Path $BuildDir "gif_frames"
-$TextLibSource = "C:\Users\ashc0d\Downloads\RGB-Matrix-P3-64x64-Demo\RGB-Matrix-P3-64x64-Demo\Pico\CircuitPython\lib\adafruit_display_text"
-$RequestsLibSource = "C:\Users\ashc0d\Downloads\adafruit-circuitpython-bundle-10.x-mpy-20260526\adafruit-circuitpython-bundle-10.x-mpy-20260526\lib\adafruit_requests.mpy"
+$LibSourceDir = Join-Path $ProjectRoot "libs"
 
 if (-not $GifPath) {
     $gifSearchRoots = @(
@@ -66,9 +65,42 @@ function Write-UInt32LE {
 function Get-ProjectRuntimeFiles {
     $patterns = @("*.py", "*.toml")
     $files = foreach ($pattern in $patterns) {
-        Get-ChildItem -Path $ProjectRoot -Filter $pattern -File
+        Get-ChildItem -Path $ProjectRoot -Filter $pattern -File |
+            Where-Object { $_.Name -notlike "*.example.toml" }
     }
     return $files | Sort-Object Name -Unique
+}
+
+function Sync-ProjectLibraries {
+    param(
+        [string]$TargetLibDir
+    )
+
+    if (-not (Test-Path $LibSourceDir)) {
+        throw "Missing local CircuitPython library folder: $LibSourceDir"
+    }
+
+    New-Item -ItemType Directory -Path $TargetLibDir -Force | Out-Null
+
+    $synced = New-Object System.Collections.Generic.List[string]
+    $entries = @(Get-ChildItem -Path $LibSourceDir -Force)
+    foreach ($entry in $entries) {
+        $target = Join-Path $TargetLibDir $entry.Name
+        if (Test-Path $target) {
+            if ($entry.PSIsContainer) {
+                Assert-SafeChildPath -Path $target -Parent $TargetLibDir
+                Remove-Item -LiteralPath $target -Recurse -Force
+            }
+            else {
+                Remove-Item -LiteralPath $target -Force
+            }
+        }
+
+        Copy-Item -LiteralPath $entry.FullName -Destination $target -Recurse -Force
+        $synced.Add($entry.Name) | Out-Null
+    }
+
+    return @($synced)
 }
 
 function Sync-ProjectRuntimeFiles {
@@ -356,14 +388,6 @@ if (-not (Test-Path (Join-Path $ProjectRoot "code.py"))) {
     throw "Missing Pico runtime entrypoint: $(Join-Path $ProjectRoot "code.py")"
 }
 
-if (-not (Test-Path $TextLibSource)) {
-    throw "Missing Adafruit text library source: $TextLibSource"
-}
-
-if (-not (Test-Path $RequestsLibSource)) {
-    throw "Missing Adafruit requests library source: $RequestsLibSource"
-}
-
 New-Item -ItemType Directory -Path $BuildDir -Force | Out-Null
 
 if (-not $SkipConvert) {
@@ -390,8 +414,6 @@ $ResolvedDrive = (Resolve-Path $Drive).Path
 $DriveRoot = [System.IO.Path]::GetPathRoot($ResolvedDrive)
 $TargetFrameDir = Join-Path $DriveRoot "gif_frames"
 $TargetLibDir = Join-Path $DriveRoot "lib"
-$TargetTextLibDir = Join-Path $TargetLibDir "adafruit_display_text"
-$TargetRequestsLib = Join-Path $TargetLibDir "adafruit_requests.mpy"
 $StaleTextPath = Join-Path $DriveRoot "text.txt"
 
 $syncResult = Sync-ProjectRuntimeFiles -TargetRoot $DriveRoot
@@ -409,16 +431,7 @@ if (Test-Path $TargetFrameDir) {
 New-Item -ItemType Directory -Path $TargetFrameDir | Out-Null
 Copy-Item -Path (Join-Path $FrameDir "*") -Destination $TargetFrameDir -Force
 
-New-Item -ItemType Directory -Path $TargetLibDir -Force | Out-Null
-if (Test-Path $TargetTextLibDir) {
-    Assert-SafeChildPath -Path $TargetTextLibDir -Parent $TargetLibDir
-    if ((Split-Path -Leaf $TargetTextLibDir) -ne "adafruit_display_text") {
-        throw "Refusing to remove unexpected library folder: $TargetTextLibDir"
-    }
-    Remove-Item -LiteralPath $TargetTextLibDir -Recurse -Force
-}
-Copy-Item -LiteralPath $TextLibSource -Destination $TargetTextLibDir -Recurse -Force
-Copy-Item -LiteralPath $RequestsLibSource -Destination $TargetRequestsLib -Force
+$syncedLibraries = Sync-ProjectLibraries -TargetLibDir $TargetLibDir
 
 Write-Host "Copied only required runtime files:"
 Write-Host "  Synced project files:"
@@ -435,5 +448,7 @@ else {
     Write-Host "  Removed stale project files: none"
 }
 Write-Host "  $TargetFrameDir"
-Write-Host "  $TargetTextLibDir"
-Write-Host "  $TargetRequestsLib"
+Write-Host "  Synced libraries:"
+foreach ($name in $syncedLibraries) {
+    Write-Host "    $(Join-Path $TargetLibDir $name)"
+}

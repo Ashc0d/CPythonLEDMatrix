@@ -3,3 +3,4 @@ build/
 gifs/
 *.gif
 settings.toml
+uf2/
